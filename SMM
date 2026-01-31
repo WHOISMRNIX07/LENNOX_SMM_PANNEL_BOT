@@ -1,0 +1,1327 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+# LENNOX SMM PANEL BOT - RENDER EDITION
+# Developer: @LENNOX07
+
+import os
+import sys
+import logging
+from flask import Flask
+from threading import Thread
+
+# ==================== FLASK KEEP-ALIVE FOR RENDER ====================
+app = Flask('')
+
+@app.route('/')
+def home():
+    return "🤖 Lennox SMM Bot is running 24/7!"
+
+@app.route('/health')
+def health():
+    return "✅ Bot is healthy!"
+
+def run_flask():
+    app.run(host='0.0.0.0', port=8080)
+
+# Start Flask server in background thread
+Thread(target=run_flask, daemon=True).start()
+
+print("=" * 50)
+print("🚀 LENNOX SMM BOT STARTING ON RENDER")
+print("=" * 50)
+
+# ==================== YOUR CONFIGURATION ====================
+TOKEN = "8533850493:AAFFRuT6nz62bOew-SXGZ_4TU_q5K2fu56c"  # YOUR BOT TOKEN
+ADMIN_USERNAME = "LENNOX07"  # ONLY THIS USERNAME CAN ACCESS ADMIN PANEL
+DEVELOPER = "@LENNOX07"
+NEWS_CHANNEL = "https://t.me/LX_EARNINGS"
+CONFIRMATION_CHANNEL = "https://t.me/LENNOX_XPRESS"
+
+# Payment Configuration
+NOGOD_NUMBER = "01717654636"
+BINANCE_UID = "913862438"
+
+# USDT Addresses (BEP20 & TRC20)
+USDT_BEP20 = "0xD97486Ed11042cDCFb1a756242ab4Cfe7FA6554b"
+USDT_TRC20 = "TF4j2S9EEWg13X1buFP3JKmipZs83baWAw"
+
+# Minimum Deposits
+MIN_DEPOSIT_USD = 0.15  # Minimum deposit in USD
+MIN_DEPOSIT_BDT = 50  # Minimum deposit in BDT (approx ৳50 = $0.45)
+USD_TO_BDT = 110  # Exchange rate
+
+# Your Pricing
+PRICING = {
+    'Facebook': {
+        'Followers': {'usd': 0.19, 'bdt': 21, 'min': 100, 'max': 10000},
+        'Likes': {'usd': 0.50, 'bdt': 55, 'min': 100, 'max': 50000},
+        'Group Members': {'usd': 0.70, 'bdt': 77, 'min': 50, 'max': 5000}
+    },
+    'Instagram': {
+        'Views': {'usd': 0.0015, 'bdt': 0.17, 'min': 1000, 'max': 100000},
+        'Followers': {'usd': 0.73, 'bdt': 80, 'min': 100, 'max': 10000},
+        'Likes': {'usd': 0.25, 'bdt': 28, 'min': 100, 'max': 50000}
+    },
+    'TikTok': {
+        'Views': {'usd': 0.006, 'bdt': 0.66, 'min': 1000, 'max': 100000},
+        'Likes': {'usd': 0.0075, 'bdt': 0.83, 'min': 100, 'max': 50000},
+        'Followers': {'usd': 1.50, 'bdt': 165, 'min': 10, 'max': 5000}
+    },
+    'YouTube': {
+        'Views': {'usd': 0.95, 'bdt': 105, 'min': 100, 'max': 50000},
+        'Subscribers': {'usd': 1.65, 'bdt': 182, 'min': 10, 'max': 5000}
+    },
+    'Telegram': {
+        'Views': {'usd': 0.0075, 'bdt': 0.83, 'min': 1000, 'max': 100000},
+        'Members': {'usd': 0.95, 'bdt': 105, 'min': 100, 'max': 10000}
+    }
+}
+
+# ==================== LOGGING SETUP ====================
+logging.basicConfig(
+    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s',
+    level=logging.INFO,
+    handlers=[
+        logging.StreamHandler(sys.stdout)
+    ]
+)
+logger = logging.getLogger(__name__)
+
+# Disable Flask/Werkzeug logging noise
+logging.getLogger('werkzeug').setLevel(logging.ERROR)
+
+# ==================== IMPORT TELEGRAM ====================
+print("📦 Importing Telegram library...")
+from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
+from telegram.ext import Application, CommandHandler, CallbackQueryHandler, MessageHandler, filters, ContextTypes
+import sqlite3
+import hashlib
+import random
+import string
+from datetime import datetime
+print("✅ Telegram library imported")
+
+# ==================== DATABASE ====================
+def init_database():
+    """Initialize SQLite database"""
+    conn = sqlite3.connect('lennox_smm.db')
+    c = conn.cursor()
+    
+    # Users table
+    c.execute('''CREATE TABLE IF NOT EXISTS users (
+        user_id INTEGER PRIMARY KEY,
+        username TEXT,
+        first_name TEXT,
+        balance REAL DEFAULT 0.0,
+        total_deposited REAL DEFAULT 0.0,
+        total_spent REAL DEFAULT 0.0,
+        orders_count INTEGER DEFAULT 0,
+        ref_code TEXT UNIQUE,
+        referred_by INTEGER,
+        referred_count INTEGER DEFAULT 0,
+        channels_joined INTEGER DEFAULT 0,
+        join_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        last_active TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    )''')
+    
+    # Orders table
+    c.execute('''CREATE TABLE IF NOT EXISTS orders (
+        order_id TEXT PRIMARY KEY,
+        user_id INTEGER,
+        service_name TEXT,
+        category TEXT,
+        quantity INTEGER,
+        link TEXT,
+        amount REAL,
+        status TEXT DEFAULT 'pending',
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (user_id) REFERENCES users (user_id)
+    )''')
+    
+    # Deposits table
+    c.execute('''CREATE TABLE IF NOT EXISTS deposits (
+        deposit_id TEXT PRIMARY KEY,
+        user_id INTEGER,
+        method TEXT,
+        amount REAL,
+        trx_id TEXT,
+        status TEXT DEFAULT 'pending',
+        screenshot_sent INTEGER DEFAULT 0,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        verified_at TIMESTAMP,
+        FOREIGN KEY (user_id) REFERENCES users (user_id)
+    )''')
+    
+    conn.commit()
+    conn.close()
+    logger.info("Database initialized")
+
+def get_user_balance(user_id):
+    """Get user balance"""
+    conn = sqlite3.connect('lennox_smm.db')
+    c = conn.cursor()
+    c.execute("SELECT balance FROM users WHERE user_id = ?", (user_id,))
+    result = c.fetchone()
+    conn.close()
+    return result[0] if result else 0.0
+
+def update_user_balance(user_id, amount):
+    """Update user balance"""
+    conn = sqlite3.connect('lennox_smm.db')
+    c = conn.cursor()
+    c.execute("UPDATE users SET balance = balance + ? WHERE user_id = ?", (amount, user_id))
+    conn.commit()
+    conn.close()
+
+def is_admin(user_username):
+    """Check if user is admin (only @LENNOX07)"""
+    return user_username and user_username.lower() == ADMIN_USERNAME.lower()
+
+# ==================== START COMMAND ====================
+async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Handle /start command"""
+    user = update.effective_user
+    user_id = user.id
+    
+    # Initialize database
+    init_database()
+    
+    # Register user
+    conn = sqlite3.connect('lennox_smm.db')
+    c = conn.cursor()
+    
+    # Check if user exists
+    c.execute("SELECT * FROM users WHERE user_id = ?", (user_id,))
+    if not c.fetchone():
+        # Generate referral code
+        ref_code = hashlib.md5(f"{user_id}{datetime.now()}".encode()).hexdigest()[:8].upper()
+        
+        # Insert new user
+        c.execute('''INSERT INTO users (user_id, username, first_name, ref_code) 
+                     VALUES (?, ?, ?, ?)''',
+                 (user_id, user.username, user.first_name, ref_code))
+    
+    conn.commit()
+    conn.close()
+    
+    # Check if user has joined channels
+    conn = sqlite3.connect('lennox_smm.db')
+    c = conn.cursor()
+    c.execute("SELECT channels_joined FROM users WHERE user_id = ?", (user_id,))
+    result = c.fetchone()
+    channels_joined = result[0] if result else 0
+    conn.close()
+    
+    if channels_joined:
+        # User already joined channels
+        keyboard = [
+            [InlineKeyboardButton("🛒 Buy Services", callback_data='buy_services'),
+             InlineKeyboardButton("💰 Check Prices", callback_data='price_list')],
+            [InlineKeyboardButton("💵 Balance/Deposit", callback_data='balance'),
+             InlineKeyboardButton("📊 My Orders", callback_data='my_orders')],
+            [InlineKeyboardButton("👤 Profile", callback_data='profile'),
+             InlineKeyboardButton("📞 Support", url=f"https://t.me/LENNOX07")],
+            [InlineKeyboardButton("📢 News Channel", url=NEWS_CHANNEL),
+             InlineKeyboardButton("✅ Confirmation", url=CONFIRMATION_CHANNEL)]
+        ]
+        reply_markup = InlineKeyboardMarkup(keyboard)
+        
+        await update.message.reply_text(
+            f"🌟 *Welcome back {user.first_name}!* 🌟\n\n"
+            f"💰 *Your balance:* ${get_user_balance(user_id):.2f}\n"
+            f"📦 *Ready to boost your social media!*\n\n"
+            f"*Choose an option:*",
+            reply_markup=reply_markup,
+            parse_mode='Markdown'
+        )
+    else:
+        # User needs to join channels
+        keyboard = [
+            [InlineKeyboardButton("📢 Join News Channel", url=NEWS_CHANNEL)],
+            [InlineKeyboardButton("✅ Join Confirmation Channel", url=CONFIRMATION_CHANNEL)],
+            [InlineKeyboardButton("✅ I've Joined Both", callback_data='verify_channels')]
+        ]
+        reply_markup = InlineKeyboardMarkup(keyboard)
+        
+        welcome_text = f"""
+🌟 *Welcome to Lennox SMM Panel* 🌟
+
+👋 Hello {user.first_name}!
+
+🚀 *Instant SMM Services:*
+✅ Facebook Followers/Likes
+✅ Instagram Views/Followers  
+✅ TikTok Views/Likes/Followers
+✅ YouTube Views/Subscribers
+✅ Telegram Views/Members
+
+💰 *Competitive Prices:*
+• Facebook Followers: $0.19/1k (৳21)
+• Instagram Views: $0.0015/1k (৳0.17)
+• TikTok Views: $0.006/1k (৳0.66)
+• YouTube Views: $0.95/1k (৳105)
+
+💎 *Features:*
+⚡ Instant Start
+✅ High Quality
+🔄 Refill Guarantee
+📞 24/7 Support
+
+💳 *Payment Methods:*
+• Binance Pay (UID: {BINANCE_UID})
+• Nogod: {NOGOD_NUMBER}
+• USDT (BEP20 & TRC20)
+
+👨‍💻 *Developer:* {DEVELOPER}
+📢 *News Channel:* {NEWS_CHANNEL}
+✅ *Confirmation Channel:* {CONFIRMATION_CHANNEL}
+
+*Please join our channels first:*
+        """
+        
+        await update.message.reply_text(
+            welcome_text,
+            reply_markup=reply_markup,
+            parse_mode='Markdown'
+        )
+
+# ==================== VERIFY CHANNELS ====================
+async def verify_channels_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Handle channel verification"""
+    query = update.callback_query
+    await query.answer()
+    
+    user_id = query.from_user.id
+    
+    # Update database
+    conn = sqlite3.connect('lennox_smm.db')
+    c = conn.cursor()
+    c.execute("UPDATE users SET channels_joined = 1 WHERE user_id = ?", (user_id,))
+    conn.commit()
+    conn.close()
+    
+    # Show main menu
+    keyboard = [
+        [InlineKeyboardButton("🛒 Buy Services", callback_data='buy_services'),
+         InlineKeyboardButton("💰 Check Prices", callback_data='price_list')],
+        [InlineKeyboardButton("💵 Balance/Deposit", callback_data='balance'),
+         InlineKeyboardButton("📊 My Orders", callback_data='my_orders')],
+        [InlineKeyboardButton("👤 Profile", callback_data='profile'),
+         InlineKeyboardButton("📞 Support", url=f"https://t.me/LENNOX07")],
+        [InlineKeyboardButton("📢 News Channel", url=NEWS_CHANNEL)]
+    ]
+    reply_markup = InlineKeyboardMarkup(keyboard)
+    
+    await query.edit_message_text(
+        "✅ *Welcome to Lennox SMM Panel!*\n\n"
+        "Thank you for joining our channels!\n\n"
+        "*Choose an option below:*",
+        reply_markup=reply_markup,
+        parse_mode='Markdown'
+    )
+
+# ==================== PRICES COMMAND ====================
+async def price_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Handle /prices command"""
+    text = "📊 *Lennox SMM - Price List*\n\n"
+    text += f"💱 *Exchange Rate:* 1 USD = {USD_TO_BDT} BDT\n"
+    text += "═" * 35 + "\n\n"
+    
+    for category, services in PRICING.items():
+        text += f"🔹 *{category} Services*\n"
+        for service_name, details in services.items():
+            text += f"• {service_name}:\n"
+            text += f"  💵 ${details['usd']:.4f}/1k | ৳{details['bdt']}/1k\n"
+        text += "═" * 35 + "\n\n"
+    
+    text += "💡 *Notes:*\n"
+    text += f"• Minimum deposit: ${MIN_DEPOSIT_USD}\n"
+    text += "• 30-day refill guarantee\n"
+    text += f"• Support: {DEVELOPER}\n\n"
+    text += "*Order with /buy*"
+    
+    keyboard = [
+        [InlineKeyboardButton("🛒 Buy Now", callback_data='buy_services'),
+         InlineKeyboardButton("💵 Deposit", callback_data='deposit')],
+        [InlineKeyboardButton("◀️ Back to Menu", callback_data='main_menu')]
+    ]
+    reply_markup = InlineKeyboardMarkup(keyboard)
+    
+    await update.message.reply_text(text, reply_markup=reply_markup, parse_mode='Markdown')
+
+# ==================== BALANCE COMMAND ====================
+async def balance_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Handle /balance command"""
+    user_id = update.effective_user.id
+    
+    balance = get_user_balance(user_id)
+    
+    keyboard = [
+        [InlineKeyboardButton("💵 Add Funds", callback_data='deposit'),
+         InlineKeyboardButton("🛒 Buy Services", callback_data='buy_services')],
+        [InlineKeyboardButton("📊 Deposit History", callback_data='deposit_history'),
+         InlineKeyboardButton("◀️ Back", callback_data='main_menu')]
+    ]
+    reply_markup = InlineKeyboardMarkup(keyboard)
+    
+    await update.message.reply_text(
+        f"💰 *Your Balance*\n\n"
+        f"💵 Available: *${balance:.2f}*\n"
+        f"🇧🇩 In BDT: *৳{balance * USD_TO_BDT:.2f}*\n\n"
+        f"*Choose an option:*",
+        reply_markup=reply_markup,
+        parse_mode='Markdown'
+    )
+
+# ==================== DEPOSIT COMMAND ====================
+async def deposit_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Handle /deposit command"""
+    user_id = update.effective_user.id
+    
+    text = f"""
+💵 *Deposit Funds - Lennox SMM*
+
+💰 *Minimum Deposit:*
+• ${MIN_DEPOSIT_USD} (USDT)
+• ৳{MIN_DEPOSIT_BDT} (Nogod)
+
+💱 *Exchange Rate:* 1 USD = {USD_TO_BDT} BDT
+
+*Payment Methods:*
+✅ Binance Pay (UID: {BINANCE_UID})
+✅ Nogod: {NOGOD_NUMBER}
+✅ USDT (BEP20 & TRC20)
+
+📝 *After payment, send screenshot to @LENNOX07*
+
+*Select payment method:*
+    """
+    
+    keyboard = [
+        [InlineKeyboardButton("💳 Binance Pay", callback_data='deposit_binance'),
+         InlineKeyboardButton("📱 Nogod", callback_data='deposit_nogod')],
+        [InlineKeyboardButton("💎 USDT (BEP20)", callback_data='deposit_usdt_bep20'),
+         InlineKeyboardButton("💎 USDT (TRC20)", callback_data='deposit_usdt_trc20')],
+        [InlineKeyboardButton("📊 Deposit History", callback_data='deposit_history'),
+         InlineKeyboardButton("◀️ Back", callback_data='balance')]
+    ]
+    reply_markup = InlineKeyboardMarkup(keyboard)
+    
+    if update.callback_query:
+        await update.callback_query.edit_message_text(text, reply_markup=reply_markup, parse_mode='Markdown')
+    else:
+        await update.message.reply_text(text, reply_markup=reply_markup, parse_mode='Markdown')
+
+# ==================== BINANCE DEPOSIT ====================
+async def deposit_binance_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Handle Binance Pay deposit"""
+    query = update.callback_query
+    await query.answer()
+    
+    user_id = query.from_user.id
+    deposit_id = f"BIN{user_id}{int(datetime.now().timestamp())}"
+    
+    text = f"""
+💳 *Binance Pay Deposit*
+
+👤 *Recipient UID:* `{BINANCE_UID}`
+💰 *Minimum:* ${MIN_DEPOSIT_USD}
+
+📝 *Instructions:*
+1. Open Binance app
+2. Go to Binance Pay
+3. Tap 'Send'
+4. Enter UID: `{BINANCE_UID}`
+5. Enter amount (min ${MIN_DEPOSIT_USD})
+6. Add note: `{deposit_id}`
+7. Complete payment
+8. *IMPORTANT:* Take screenshot
+9. Send screenshot to @LENNOX07
+
+🆔 *Deposit ID:* `{deposit_id}`
+⏰ *Processing:* 2-5 minutes after screenshot
+
+⚠️ *After payment, send screenshot to @LENNOX07*
+    """
+    
+    keyboard = [
+        [InlineKeyboardButton("📋 Copy UID", callback_data=f'copy_uid_{BINANCE_UID}'),
+         InlineKeyboardButton("📞 Contact Admin", url=f"https://t.me/LENNOX07")],
+        [InlineKeyboardButton("◀️ Back", callback_data='deposit')]
+    ]
+    reply_markup = InlineKeyboardMarkup(keyboard)
+    
+    await query.edit_message_text(text, reply_markup=reply_markup, parse_mode='Markdown')
+
+# ==================== NOGOD DEPOSIT ====================
+async def deposit_nogod_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Handle Nogod deposit"""
+    query = update.callback_query
+    await query.answer()
+    
+    user_id = query.from_user.id
+    deposit_id = f"NOG{user_id}{int(datetime.now().timestamp())}"
+    
+    text = f"""
+📱 *Nogod Deposit*
+
+💳 *Send to:* `{NOGOD_NUMBER}`
+💰 *Minimum:* ৳{MIN_DEPOSIT_BDT}
+
+📝 *Instructions:*
+1. Open Nogod app
+2. Send Money → {NOGOD_NUMBER}
+3. Enter amount (min ৳{MIN_DEPOSIT_BDT})
+4. Enter reference: `{deposit_id}`
+5. Enter your PIN
+6. *IMPORTANT:* Take screenshot
+7. Send screenshot to @LENNOX07
+
+🆔 *Deposit ID:* `{deposit_id}`
+⏰ *Processing:* 2-5 minutes after screenshot
+
+⚠️ *After payment, send screenshot to @LENNOX07*
+    """
+    
+    keyboard = [
+        [InlineKeyboardButton("📋 Copy Number", callback_data=f'copy_number_{NOGOD_NUMBER}'),
+         InlineKeyboardButton("📞 Contact Admin", url=f"https://t.me/LENNOX07")],
+        [InlineKeyboardButton("◀️ Back", callback_data='deposit')]
+    ]
+    reply_markup = InlineKeyboardMarkup(keyboard)
+    
+    await query.edit_message_text(text, reply_markup=reply_markup, parse_mode='Markdown')
+
+# ==================== USDT BEP20 DEPOSIT ====================
+async def deposit_usdt_bep20_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Handle USDT BEP20 deposit"""
+    query = update.callback_query
+    await query.answer()
+    
+    user_id = query.from_user.id
+    deposit_id = f"BEP{user_id}{int(datetime.now().timestamp())}"
+    
+    text = f"""
+💎 *USDT BEP20 Deposit*
+
+📮 *Address:* `{USDT_BEP20}`
+🌐 *Network:* BEP20 (Binance Smart Chain)
+💰 *Minimum:* ${MIN_DEPOSIT_USD} USDT
+
+📝 *Instructions:*
+1. Open your crypto wallet
+2. Send USDT (BEP20 network only)
+3. Address: `{USDT_BEP20}`
+4. Amount: Minimum ${MIN_DEPOSIT_USD} USDT
+5. *IMPORTANT:* Add memo/note: `{deposit_id}`
+6. Confirm transaction
+7. Take screenshot of TX details
+8. Send screenshot to @LENNOX07
+
+🆔 *Deposit ID:* `{deposit_id}`
+⏰ *Processing:* After blockchain confirmation
+
+⚠️ *WARNING:* Send only USDT on BEP20
+⚠️ *After payment, send screenshot to @LENNOX07*
+    """
+    
+    keyboard = [
+        [InlineKeyboardButton("📋 Copy Address", callback_data=f'copy_address_{USDT_BEP20}'),
+         InlineKeyboardButton("📞 Contact Admin", url=f"https://t.me/LENNOX07")],
+        [InlineKeyboardButton("◀️ Back", callback_data='deposit')]
+    ]
+    reply_markup = InlineKeyboardMarkup(keyboard)
+    
+    await query.edit_message_text(text, reply_markup=reply_markup, parse_mode='Markdown')
+
+# ==================== USDT TRC20 DEPOSIT ====================
+async def deposit_usdt_trc20_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Handle USDT TRC20 deposit"""
+    query = update.callback_query
+    await query.answer()
+    
+    user_id = query.from_user.id
+    deposit_id = f"TRC{user_id}{int(datetime.now().timestamp())}"
+    
+    text = f"""
+💎 *USDT TRC20 Deposit*
+
+📮 *Address:* `{USDT_TRC20}`
+🌐 *Network:* TRC20 (Tron)
+💰 *Minimum:* ${MIN_DEPOSIT_USD} USDT
+
+📝 *Instructions:*
+1. Open your crypto wallet
+2. Send USDT (TRC20 network only)
+3. Address: `{USDT_TRC20}`
+4. Amount: Minimum ${MIN_DEPOSIT_USD} USDT
+5. *IMPORTANT:* Add memo/note: `{deposit_id}`
+6. Confirm transaction
+7. Take screenshot of TX details
+8. Send screenshot to @LENNOX07
+
+🆔 *Deposit ID:* `{deposit_id}`
+⏰ *Processing:* After blockchain confirmation
+
+⚠️ *WARNING:* Send only USDT on TRC20
+⚠️ *After payment, send screenshot to @LENNOX07*
+    """
+    
+    keyboard = [
+        [InlineKeyboardButton("📋 Copy Address", callback_data=f'copy_address_{USDT_TRC20}'),
+         InlineKeyboardButton("📞 Contact Admin", url=f"https://t.me/LENNOX07")],
+        [InlineKeyboardButton("◀️ Back", callback_data='deposit')]
+    ]
+    reply_markup = InlineKeyboardMarkup(keyboard)
+    
+    await query.edit_message_text(text, reply_markup=reply_markup, parse_mode='Markdown')
+
+# ==================== BUY COMMAND ====================
+async def buy_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Handle /buy command"""
+    keyboard = []
+    for category in PRICING.keys():
+        emoji = "📱" if category == "Instagram" else "📘" if category == "Facebook" else "🎵" if category == "TikTok" else "📺" if category == "YouTube" else "✈️"
+        keyboard.append([InlineKeyboardButton(f"{emoji} {category}", callback_data=f"cat_{category}")])
+    
+    keyboard.append([InlineKeyboardButton("◀️ Back to Menu", callback_data='main_menu')])
+    reply_markup = InlineKeyboardMarkup(keyboard)
+    
+    await update.message.reply_text(
+        "🛒 *Buy Services*\n\n"
+        "Select a category:",
+        reply_markup=reply_markup,
+        parse_mode='Markdown'
+    )
+
+# ==================== PROFILE COMMAND ====================
+async def profile_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Handle /profile command"""
+    user_id = update.effective_user.id
+    
+    conn = sqlite3.connect('lennox_smm.db')
+    c = conn.cursor()
+    c.execute('''SELECT balance, total_spent, orders_count, ref_code, referred_count, join_date 
+                 FROM users WHERE user_id = ?''', (user_id,))
+    result = c.fetchone()
+    conn.close()
+    
+    if result:
+        balance, total_spent, orders_count, ref_code, referred_count, join_date = result
+        
+        # Create referral link
+        bot_username = context.bot.username
+        ref_link = f"https://t.me/{bot_username}?start={ref_code}"
+        
+        text = f"""
+👤 *Your Profile*
+
+💰 Balance: ${balance:.2f}
+💳 Total Spent: ${total_spent:.2f}
+📦 Orders: {orders_count}
+📅 Joined: {join_date[:10]}
+
+👥 *Referral System*
+🔗 Your Code: `{ref_code}`
+📤 Your Link: {ref_link}
+👥 Referrals: {referred_count} users
+🎁 Earn $0.50 from each referral!
+
+*Invite friends and earn!*
+        """
+        
+        keyboard = [
+            [InlineKeyboardButton("📤 Share Referral", callback_data=f'share_ref_{ref_code}')],
+            [InlineKeyboardButton("◀️ Back", callback_data='main_menu')]
+        ]
+        reply_markup = InlineKeyboardMarkup(keyboard)
+        
+        await update.message.reply_text(text, reply_markup=reply_markup, parse_mode='Markdown')
+
+# ==================== ORDERS COMMAND ====================
+async def orders_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Handle /orders command"""
+    user_id = update.effective_user.id
+    
+    conn = sqlite3.connect('lennox_smm.db')
+    c = conn.cursor()
+    c.execute('''SELECT order_id, service_name, quantity, amount, status, created_at 
+                 FROM orders WHERE user_id = ? ORDER BY created_at DESC LIMIT 5''', (user_id,))
+    orders = c.fetchall()
+    conn.close()
+    
+    if orders:
+        text = "📊 *Your Recent Orders*\n\n"
+        for order in orders:
+            order_id, service_name, quantity, amount, status, created_at = order
+            text += f"🆔 *ID:* `{order_id}`\n"
+            text += f"📦 *Service:* {service_name}\n"
+            text += f"📊 *Qty:* {quantity:,}\n"
+            text += f"💰 *Amount:* ${amount:.2f}\n"
+            text += f"📈 *Status:* {status}\n"
+            text += f"⏰ *Date:* {created_at[:10]}\n"
+            text += "─" * 20 + "\n\n"
+    else:
+        text = "📊 *No Orders Yet*\n\nPlace your first order with /buy"
+    
+    await update.message.reply_text(text, parse_mode='Markdown')
+
+# ==================== SUPPORT COMMAND ====================
+async def support_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Handle /support command"""
+    text = f"""
+📞 *Support - Lennox SMM*
+
+For any issues or questions:
+
+👨‍💻 *Developer:* {DEVELOPER}
+📢 *News Channel:* {NEWS_CHANNEL}
+✅ *Confirmation Channel:* {CONFIRMATION_CHANNEL}
+
+💬 *Contact directly:* @LENNOX07
+
+⏰ *Response Time:* Within 1 hour
+🕒 *Support Hours:* 24/7
+
+*We're here to help!*
+    """
+    
+    keyboard = [
+        [InlineKeyboardButton("👨‍💻 Contact Developer", url=f"https://t.me/LENNOX07")],
+        [InlineKeyboardButton("📢 News Channel", url=NEWS_CHANNEL)],
+        [InlineKeyboardButton("◀️ Back", callback_data='main_menu')]
+    ]
+    reply_markup = InlineKeyboardMarkup(keyboard)
+    
+    await update.message.reply_text(text, reply_markup=reply_markup, parse_mode='Markdown')
+
+# ==================== ADMIN COMMAND ====================
+async def admin_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Handle /admin command - ONLY FOR @LENNOX07"""
+    user = update.effective_user
+    
+    if not is_admin(user.username):
+        await update.message.reply_text("⛔ *Access Denied!*\n\nOnly @LENNOX07 can access admin panel.", parse_mode='Markdown')
+        return
+    
+    # Get stats
+    conn = sqlite3.connect('lennox_smm.db')
+    c = conn.cursor()
+    
+    # Total users
+    c.execute("SELECT COUNT(*) FROM users")
+    total_users = c.fetchone()[0]
+    
+    # Total orders
+    c.execute("SELECT COUNT(*), SUM(amount) FROM orders")
+    total_orders, total_revenue = c.fetchone()
+    
+    # Today's orders
+    today = datetime.now().strftime('%Y-%m-%d')
+    c.execute("SELECT COUNT(*), SUM(amount) FROM orders WHERE DATE(created_at) = ?", (today,))
+    today_orders, today_revenue = c.fetchone()
+    
+    # Total balance
+    c.execute("SELECT SUM(balance) FROM users")
+    total_balance = c.fetchone()[0]
+    
+    conn.close()
+    
+    text = f"""
+🔧 *Admin Panel - @LENNOX07*
+
+👥 Total Users: {total_users}
+📦 Total Orders: {total_orders or 0}
+💰 Total Revenue: ${total_revenue or 0:.2f}
+💵 Total User Balance: ${total_balance or 0:.2f}
+
+📊 *Today's Stats:*
+• Orders: {today_orders or 0}
+• Revenue: ${today_revenue or 0:.2f}
+
+*Admin Commands:*
+/addbalance_USERID_AMOUNT - Add balance
+/approve_DEPOSITID - Approve deposit
+    """
+    
+    keyboard = [
+        [InlineKeyboardButton("📊 Full Stats", callback_data='admin_stats'),
+         InlineKeyboardButton("👥 Users List", callback_data='admin_users')],
+        [InlineKeyboardButton("🔄 Refresh", callback_data='admin_refresh'),
+         InlineKeyboardButton("◀️ Main Menu", callback_data='main_menu')]
+    ]
+    reply_markup = InlineKeyboardMarkup(keyboard)
+    
+    await update.message.reply_text(text, reply_markup=reply_markup, parse_mode='Markdown')
+
+# ==================== CALLBACK HANDLERS ====================
+async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Handle all callback queries"""
+    query = update.callback_query
+    await query.answer()
+    
+    data = query.data
+    
+    if data == 'main_menu':
+        keyboard = [
+            [InlineKeyboardButton("🛒 Buy Services", callback_data='buy_services'),
+             InlineKeyboardButton("💰 Check Prices", callback_data='price_list')],
+            [InlineKeyboardButton("💵 Balance/Deposit", callback_data='balance'),
+             InlineKeyboardButton("📊 My Orders", callback_data='my_orders')],
+            [InlineKeyboardButton("👤 Profile", callback_data='profile'),
+             InlineKeyboardButton("📞 Support", callback_data='support')]
+        ]
+        reply_markup = InlineKeyboardMarkup(keyboard)
+        
+        await query.edit_message_text(
+            "🏠 *Main Menu*\n\n"
+            "Choose an option:",
+            reply_markup=reply_markup,
+            parse_mode='Markdown'
+        )
+    
+    elif data == 'buy_services':
+        keyboard = []
+        for category in PRICING.keys():
+            emoji = "📱" if category == "Instagram" else "📘" if category == "Facebook" else "🎵" if category == "TikTok" else "📺" if category == "YouTube" else "✈️"
+            keyboard.append([InlineKeyboardButton(f"{emoji} {category}", callback_data=f"cat_{category}")])
+        
+        keyboard.append([InlineKeyboardButton("◀️ Back", callback_data='main_menu')])
+        reply_markup = InlineKeyboardMarkup(keyboard)
+        
+        await query.edit_message_text(
+            "🛒 *Buy Services*\n\n"
+            "Select a category:",
+            reply_markup=reply_markup,
+            parse_mode='Markdown'
+        )
+    
+    elif data.startswith('cat_'):
+        category = data.replace('cat_', '')
+        services = PRICING.get(category, {})
+        
+        keyboard = []
+        for service_name in services.keys():
+            price_usd = services[service_name]['usd']
+            price_bdt = services[service_name]['bdt']
+            btn_text = f"{service_name}: ${price_usd:.4f}/1k"
+            keyboard.append([InlineKeyboardButton(btn_text, callback_data=f"service_{category}_{service_name}")])
+        
+        keyboard.append([InlineKeyboardButton("◀️ Back", callback_data='buy_services')])
+        reply_markup = InlineKeyboardMarkup(keyboard)
+        
+        await query.edit_message_text(
+            f"🔹 *{category} Services*\n\n"
+            "Select a service:",
+            reply_markup=reply_markup,
+            parse_mode='Markdown'
+        )
+    
+    elif data.startswith('service_'):
+        parts = data.split('_')
+        if len(parts) >= 3:
+            category = parts[1]
+            service_name = '_'.join(parts[2:])
+            
+            # Store in context
+            context.user_data['order_info'] = {
+                'category': category,
+                'service_name': service_name,
+                'price_usd': PRICING[category][service_name]['usd'],
+                'price_bdt': PRICING[category][service_name]['bdt'],
+                'min': PRICING[category][service_name]['min'],
+                'max': PRICING[category][service_name]['max']
+            }
+            
+            await query.edit_message_text(
+                f"🛒 *Order: {service_name}*\n\n"
+                f"🏷️ *Category:* {category}\n"
+                f"💰 *Price:* ${PRICING[category][service_name]['usd']:.4f}/1k\n"
+                f"🇧🇩 *Price:* ৳{PRICING[category][service_name]['bdt']}/1k\n"
+                f"📊 *Range:* {PRICING[category][service_name]['min']:,} - {PRICING[category][service_name]['max']:,}\n\n"
+                f"🔗 *Please send the target link:*\n"
+                f"(Example: https://instagram.com/username)\n\n"
+                f"❌ Cancel: /cancel",
+                parse_mode='Markdown'
+            )
+            context.user_data['order_step'] = 'awaiting_link'
+    
+    elif data == 'balance':
+        user_id = query.from_user.id
+        balance = get_user_balance(user_id)
+        
+        keyboard = [
+            [InlineKeyboardButton("💵 Deposit", callback_data='deposit'),
+             InlineKeyboardButton("🛒 Buy", callback_data='buy_services')],
+            [InlineKeyboardButton("◀️ Back", callback_data='main_menu')]
+        ]
+        reply_markup = InlineKeyboardMarkup(keyboard)
+        
+        await query.edit_message_text(
+            f"💰 *Balance:* ${balance:.2f}\n"
+            f"🇧🇩 *In BDT:* ৳{balance * USD_TO_BDT:.2f}\n\n"
+            f"Choose an option:",
+            reply_markup=reply_markup,
+            parse_mode='Markdown'
+        )
+    
+    elif data == 'deposit':
+        user_id = query.from_user.id
+        text = f"""
+💵 *Deposit Funds*
+
+💰 *Minimum Deposit:*
+• ${MIN_DEPOSIT_USD} (USDT)
+• ৳{MIN_DEPOSIT_BDT} (Nogod)
+
+💱 *Exchange Rate:* 1 USD = {USD_TO_BDT} BDT
+
+*Payment Methods:*
+✅ Binance Pay (UID: {BINANCE_UID})
+✅ Nogod: {NOGOD_NUMBER}
+✅ USDT (BEP20 & TRC20)
+
+📝 *After payment, send screenshot to @LENNOX07*
+
+*Select payment method:*
+        """
+        
+        keyboard = [
+            [InlineKeyboardButton("💳 Binance Pay", callback_data='deposit_binance'),
+             InlineKeyboardButton("📱 Nogod", callback_data='deposit_nogod')],
+            [InlineKeyboardButton("💎 USDT (BEP20)", callback_data='deposit_usdt_bep20'),
+             InlineKeyboardButton("💎 USDT (TRC20)", callback_data='deposit_usdt_trc20')],
+            [InlineKeyboardButton("◀️ Back", callback_data='balance')]
+        ]
+        reply_markup = InlineKeyboardMarkup(keyboard)
+        
+        await query.edit_message_text(text, reply_markup=reply_markup, parse_mode='Markdown')
+    
+    elif data == 'deposit_binance':
+        await deposit_binance_callback(update, context)
+    
+    elif data == 'deposit_nogod':
+        await deposit_nogod_callback(update, context)
+    
+    elif data == 'deposit_usdt_bep20':
+        await deposit_usdt_bep20_callback(update, context)
+    
+    elif data == 'deposit_usdt_trc20':
+        await deposit_usdt_trc20_callback(update, context)
+    
+    elif data == 'price_list':
+        text = "📊 *Lennox SMM - Price List*\n\n"
+        text += f"💱 *Rate:* 1 USD = {USD_TO_BDT} BDT\n"
+        text += "═" * 35 + "\n\n"
+        
+        for category, services in PRICING.items():
+            text += f"🔹 *{category} Services*\n"
+            for service_name, details in services.items():
+                text += f"• {service_name}:\n"
+                text += f"  💵 ${details['usd']:.4f}/1k | ৳{details['bdt']}/1k\n"
+            text += "═" * 35 + "\n\n"
+        
+        keyboard = [
+            [InlineKeyboardButton("🛒 Buy Now", callback_data='buy_services'),
+             InlineKeyboardButton("💵 Deposit", callback_data='deposit')],
+            [InlineKeyboardButton("◀️ Back", callback_data='main_menu')]
+        ]
+        reply_markup = InlineKeyboardMarkup(keyboard)
+        
+        await query.edit_message_text(text, reply_markup=reply_markup, parse_mode='Markdown')
+    
+    elif data == 'my_orders':
+        user_id = query.from_user.id
+        conn = sqlite3.connect('lennox_smm.db')
+        c = conn.cursor()
+        c.execute('''SELECT order_id, service_name, quantity, amount, status 
+                     FROM orders WHERE user_id = ? ORDER BY created_at DESC LIMIT 3''', (user_id,))
+        orders = c.fetchall()
+        conn.close()
+        
+        if orders:
+            text = "📊 *Recent Orders*\n\n"
+            for order in orders:
+                order_id, service_name, quantity, amount, status = order
+                text += f"🆔 `{order_id}`\n"
+                text += f"📦 {service_name}\n"
+                text += f"📊 {quantity:,} | ${amount:.2f}\n"
+                text += f"📈 {status}\n"
+                text += "─" * 20 + "\n"
+        else:
+            text = "📊 *No orders yet*\n\nUse /buy to place your first order!"
+        
+        keyboard = [[InlineKeyboardButton("◀️ Back", callback_data='main_menu')]]
+        reply_markup = InlineKeyboardMarkup(keyboard)
+        
+        await query.edit_message_text(text, reply_markup=reply_markup, parse_mode='Markdown')
+    
+    elif data == 'profile':
+        user_id = query.from_user.id
+        conn = sqlite3.connect('lennox_smm.db')
+        c = conn.cursor()
+        c.execute('''SELECT balance, total_spent, orders_count, ref_code, referred_count 
+                     FROM users WHERE user_id = ?''', (user_id,))
+        result = c.fetchone()
+        conn.close()
+        
+        if result:
+            balance, total_spent, orders_count, ref_code, referred_count = result
+            bot_username = context.bot.username
+            ref_link = f"https://t.me/{bot_username}?start={ref_code}"
+            
+            text = f"""
+👤 *Profile*
+
+💰 Balance: ${balance:.2f}
+💳 Spent: ${total_spent:.2f}
+📦 Orders: {orders_count}
+
+👥 *Referral*
+🔗 Code: `{ref_code}`
+📤 Link: {ref_link}
+👥 Referrals: {referred_count}
+🎁 Earn $0.50 from each referral!
+
+*Share your link and earn!*
+            """
+            
+            keyboard = [
+                [InlineKeyboardButton("📤 Share Referral", callback_data=f'share_ref_{ref_code}')],
+                [InlineKeyboardButton("◀️ Back", callback_data='main_menu')]
+            ]
+            reply_markup = InlineKeyboardMarkup(keyboard)
+            
+            await query.edit_message_text(text, reply_markup=reply_markup, parse_mode='Markdown')
+    
+    elif data == 'support':
+        text = f"""
+📞 *Support*
+
+👨‍💻 Developer: {DEVELOPER}
+📢 News: {NEWS_CHANNEL}
+✅ Confirm: {CONFIRMATION_CHANNEL}
+
+*Contact @LENNOX07 for help*
+        """
+        
+        keyboard = [
+            [InlineKeyboardButton("👨‍💻 Contact", url=f"https://t.me/LENNOX07")],
+            [InlineKeyboardButton("◀️ Back", callback_data='main_menu')]
+        ]
+        reply_markup = InlineKeyboardMarkup(keyboard)
+        
+        await query.edit_message_text(text, reply_markup=reply_markup, parse_mode='Markdown')
+    
+    elif data == 'deposit_history':
+        user_id = query.from_user.id
+        conn = sqlite3.connect('lennox_smm.db')
+        c = conn.cursor()
+        c.execute('''SELECT deposit_id, method, amount, status, created_at 
+                     FROM deposits WHERE user_id = ? ORDER BY created_at DESC LIMIT 5''', (user_id,))
+        deposits = c.fetchall()
+        conn.close()
+        
+        if deposits:
+            text = "📊 *Deposit History*\n\n"
+            for dep in deposits:
+                dep_id, method, amount, status, created_at = dep
+                text += f"🆔 `{dep_id}`\n"
+                text += f"💳 {method}\n"
+                text += f"💰 ${amount:.2f}\n"
+                text += f"📈 {status}\n"
+                text += f"⏰ {created_at[:16]}\n"
+                text += "─" * 20 + "\n"
+        else:
+            text = "📊 *No deposits yet*\n\nUse /deposit to add funds"
+        
+        keyboard = [[InlineKeyboardButton("💵 Deposit Now", callback_data='deposit')]]
+        reply_markup = InlineKeyboardMarkup(keyboard)
+        
+        await query.edit_message_text(text, reply_markup=reply_markup, parse_mode='Markdown')
+    
+    elif data.startswith('copy_uid_'):
+        uid = data.replace('copy_uid_', '')
+        await query.answer(f"UID copied: {uid}", show_alert=True)
+    
+    elif data.startswith('copy_number_'):
+        number = data.replace('copy_number_', '')
+        await query.answer(f"Number copied: {number}", show_alert=True)
+    
+    elif data.startswith('copy_address_'):
+        address = data.replace('copy_address_', '')
+        await query.answer(f"Address copied: {address}", show_alert=True)
+
+# ==================== ORDER FLOW HANDLER ====================
+async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Handle order flow messages"""
+    if 'order_step' not in context.user_data:
+        return
+    
+    step = context.user_data['order_step']
+    user_id = update.effective_user.id
+    
+    if step == 'awaiting_link':
+        link = update.message.text.strip()
+        
+        # Validate URL
+        if not link.startswith(('http://', 'https://')):
+            await update.message.reply_text(
+                "❌ *Invalid URL!*\n"
+                "Please send a valid link starting with http:// or https://\n"
+                "Example: https://instagram.com/username\n\n"
+                "Try again:",
+                parse_mode='Markdown'
+            )
+            return
+        
+        context.user_data['order_link'] = link
+        
+        # Get order info
+        order_info = context.user_data['order_info']
+        
+        await update.message.reply_text(
+            f"✅ *Link Accepted!*\n\n"
+            f"🔗 {link[:50]}...\n\n"
+            f"📊 *Enter Quantity:*\n\n"
+            f"💰 *Price:* ${order_info['price_usd']:.4f}/1k\n"
+            f"🇧🇩 *Price:* ৳{order_info['price_bdt']}/1k\n\n"
+            f"*Minimum:* {order_info['min']:,}\n"
+            f"*Maximum:* {order_info['max']:,}\n\n"
+            f"Send the number of units:",
+            parse_mode='Markdown'
+        )
+        
+        context.user_data['order_step'] = 'awaiting_quantity'
+    
+    elif step == 'awaiting_quantity':
+        try:
+            quantity = int(update.message.text.replace(',', ''))
+            
+            # Validate quantity
+            order_info = context.user_data['order_info']
+            if quantity < order_info['min']:
+                await update.message.reply_text(
+                    f"❌ *Minimum {order_info['min']:,} units!*\n"
+                    f"Please enter at least {order_info['min']:,}:",
+                    parse_mode='Markdown'
+                )
+                return
+            
+            if quantity > order_info['max']:
+                await update.message.reply_text(
+                    f"❌ *Maximum {order_info['max']:,} units!*\n"
+                    f"Please enter a smaller quantity:",
+                    parse_mode='Markdown'
+                )
+                return
+            
+            # Calculate price
+            price_usd = (quantity * order_info['price_usd']) / 1000
+            
+            # Check balance
+            balance = get_user_balance(user_id)
+            
+            if balance < price_usd:
+                await update.message.reply_text(
+                    f"❌ *Insufficient Balance!*\n\n"
+                    f"💰 Required: ${price_usd:.2f}\n"
+                    f"💰 Available: ${balance:.2f}\n\n"
+                    f"💵 Please use /deposit to add funds.",
+                    parse_mode='Markdown'
+                )
+                context.user_data.clear()
+                return
+            
+            # Store details
+            context.user_data['order_quantity'] = quantity
+            context.user_data['order_price'] = price_usd
+            
+            # Show confirmation
+            keyboard = [
+                [InlineKeyboardButton("✅ Confirm Order", callback_data='confirm_order'),
+                 InlineKeyboardButton("❌ Cancel", callback_data='cancel_order')]
+            ]
+            reply_markup = InlineKeyboardMarkup(keyboard)
+            
+            await update.message.reply_text(
+                f"📋 *Order Summary*\n\n"
+                f"📦 Service: {order_info['service_name']}\n"
+                f"🔗 Link: {context.user_data['order_link'][:50]}...\n"
+                f"📊 Quantity: {quantity:,} units\n"
+                f"💰 Total: ${price_usd:.2f}\n\n"
+                f"💵 Your Balance: ${balance:.2f}\n"
+                f"💵 After Order: ${balance - price_usd:.2f}\n\n"
+                f"*Confirm order?*",
+                reply_markup=reply_markup,
+                parse_mode='Markdown'
+            )
+            
+        except ValueError:
+            await update.message.reply_text(
+                "❌ *Invalid number!*\n"
+                "Please enter a valid quantity (numbers only):",
+                parse_mode='Markdown'
+            )
+
+async def confirm_order_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Handle order confirmation"""
+    query = update.callback_query
+    await query.answer()
+    
+    if 'order_info' not in context.user_data:
+        await query.edit_message_text("Order session expired!")
+        return
+    
+    user_id = query.from_user.id
+    order_info = context.user_data['order_info']
+    link = context.user_data['order_link']
+    quantity = context.user_data['order_quantity']
+    price_usd = context.user_data['order_price']
+    
+    # Check balance again
+    balance = get_user_balance(user_id)
+    
+    if balance < price_usd:
+        await query.edit_message_text("❌ Insufficient balance!")
+        context.user_data.clear()
+        return
+    
+    # Deduct balance
+    update_user_balance(user_id, -price_usd)
+    
+    # Generate order ID
+    order_id = f"ORD{user_id}{int(datetime.now().timestamp())}"
+    
+    # Save order to database
+    conn = sqlite3.connect('lennox_smm.db')
+    c = conn.cursor()
+    
+    # Update user stats
+    c.execute('''UPDATE users 
+                SET total_spent = total_spent + ?,
+                    orders_count = orders_count + 1,
+                    last_active = CURRENT_TIMESTAMP
+                WHERE user_id = ?''',
+             (price_usd, user_id))
+    
+    # Insert order
+    c.execute('''INSERT INTO orders 
+                (order_id, user_id, service_name, category, quantity, link, amount, status)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)''',
+             (order_id, user_id, order_info['service_name'], order_info['category'],
+              quantity, link, price_usd, 'pending'))
+    
+    conn.commit()
+    conn.close()
+    
+    # Success message
+    success_text = f"""
+✅ *Order Successful!*
+
+📦 Service: {order_info['service_name']}
+🆔 Order ID: `{order_id}`
+📊 Quantity: {quantity:,}
+💰 Charged: ${price_usd:.2f}
+💵 New Balance: ${balance - price_usd:.2f}
+⚡ Status: Processing
+
+📋 Track with: /orders
+📞 Support: {DEVELOPER}
+
+*Thank you for your order!*
+    """
+    
+    await query.edit_message_text(success_text, parse_mode='Markdown')
+    
+    context.user_data.clear()
+
+async def cancel_order_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Handle order cancellation"""
+    query = update.callback_query
+    await query.answer()
+    
+    context.user_data.clear()
+    
+    keyboard = [[InlineKeyboardButton("🏠 Main Menu", callback_data='main_menu')]]
+    reply_markup = InlineKeyboardMarkup(keyboard)
+    
+    await query.edit_message_text(
+        "❌ *Order Cancelled*\n\n"
+        "Returning to main menu...",
+        reply_markup=reply_markup,
+        parse_mode='Markdown'
+    )
+
+# ==================== MAIN BOT SETUP ====================
+def setup_bot():
+    """Setup and return bot application"""
+    print("🤖 Setting up Lennox SMM Bot...")
+    
+    # Create application
+    application = Application.builder().token(TOKEN).build()
+    
+    # Add command handlers
+    application.add_handler(CommandHandler("start", start_command))
+    application.add_handler(CommandHandler("buy", buy_command))
+    application.add_handler(CommandHandler("prices", price_command))
+    application.add_handler(CommandHandler("balance", balance_command))
+    application.add_handler(CommandHandler("deposit", deposit_command))
+    application.add_handler(CommandHandler("profile", profile_command))
+    application.add_handler(CommandHandler("orders", orders_command))
+    application.add_handler(CommandHandler("support", support_command))
+    application.add_handler(CommandHandler("admin", admin_command))
+    application.add_handler(CommandHandler("help", support_command))
+    
+    # Add callback handlers
+    application.add_handler(CallbackQueryHandler(handle_callback))
+    application.add_handler(CallbackQueryHandler(verify_channels_callback, pattern='^verify_channels$'))
+    application.add_handler(CallbackQueryHandler(confirm_order_callback, pattern='^confirm_order$'))
+    application.add_handler(CallbackQueryHandler(cancel_order_callback, pattern='^cancel_order$'))
+    application.add_handler(CallbackQueryHandler(deposit_binance_callback, pattern='^deposit_binance$'))
+    application.add_handler(CallbackQueryHandler(deposit_nogod_callback, pattern='^deposit_nogod$'))
+    application.add_handler(CallbackQueryHandler(deposit_usdt_bep20_callback, pattern='^deposit_usdt_bep20$'))
+    application.add_handler(CallbackQueryHandler(deposit_usdt_trc20_callback, pattern='^deposit_usdt_trc20$'))
+    
+    # Add message handler for order flow
+    application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_message))
+    
+    print("✅ Bot setup complete")
+    return application
+
+# ==================== START BOT ====================
+def main():
+    """Main function to start the bot"""
+    print("=" * 50)
+    print("🚀 STARTING LENNOX SMM BOT ON RENDER")
+    print("=" * 50)
+    
+    # Initialize database
+    init_database()
+    
+    # Setup bot
+    application = setup_bot()
+    
+    print("\n📊 BOT INFORMATION:")
+    print(f"🤖 Bot Token: {TOKEN[:15]}...")
+    print(f"👑 Admin: @{ADMIN_USERNAME}")
+    print(f"💳 Binance UID: {BINANCE_UID}")
+    print(f"📱 Nogod: {NOGOD_NUMBER}")
+    print(f"💎 USDT BEP20: {USDT_BEP20[:10]}...")
+    print(f"💎 USDT TRC20: {USDT_TRC20[:10]}...")
+    print(f"💰 Min Deposit: ${MIN_DEPOSIT_USD}")
+    print("=" * 50)
+    
+    # Start polling
+    print("\n✅ Bot is now running on Render!")
+    print("🌐 Keep-alive server: http://0.0.0.0:8080")
+    print("📱 Test with: /start")
+    
+    application.run_polling(
+        allowed_updates=Update.ALL_TYPES,
+        drop_pending_updates=True,
+        close_loop=False
+    )
+
+if __name__ == '__main__':
+    main()
